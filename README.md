@@ -1,17 +1,19 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo-dark.svg">
+    <img src="logo.svg" alt="Ageno" width="240">
+  </picture>
+</p>
+
 # Ageno — ASCII mark
 
-Logo Ageno jako obracająca się bryła 3D narysowana znakami ASCII, z wyborem znaków po kształcie (shape-aware), nie tylko po jasności.
+Logo Ageno jako obracająca się bryła 3D narysowana znakami ASCII.
 
 **Demo:** https://maxbmx.github.io/ageno-ascii/
 
-## Interakcje
-- **Przeciągnij** – obrót bryły z bezwładnością
-- **Najedź / przytrzymaj palec** – znaki rozstępują się wokół kursora, brzeg mieni się jak benzyna na wodzie
-- **Kliknij / stuknij** – fala uderzeniowa
-- **M** – porównanie z klasyczną rampą jasności · **T** – motyw jasny/ciemny · **R** – replay intro
+- Przeciągnij, aby obrócić
+- Najedź (lub przytrzymaj palec), aby rozsunąć znaki
+- Kliknij, aby wysłać falę
+- Klawisze: **M** rampa · **T** motyw · **R** replay
 
-## Technologia
-- Three.js (WebGL2): scena → przebieg komórek (wyszukiwanie najlepiej pasującego z 95 glifów po 6-wartościowym wektorze kształtu) → przebieg końcowy z atlasu glifów
-- GSAP: intro, fala, przejścia motywów, połysk
-
-Jeden plik `index.html`, biblioteki z jsDelivr. Wymaga przeglądarki z WebGL2.
+Jeden plik `index.html` (Three.js + GSAP). Wymaga przeglądarki z WebGL2.
