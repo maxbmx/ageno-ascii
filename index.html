@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ageno — ASCII mark</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.1.0/500.css">
+<style>
+  :root {
+    --bg: #120a18;
+    --fg: #ede6f5;
+    --muted: rgba(237, 230, 245, .45);
+    --accent: #ff6b00;
+    --line: rgba(237, 230, 245, .14);
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f1ea;
+    --fg: #231430;
+    --muted: rgba(35, 20, 48, .5);
+    --line: rgba(35, 20, 48, .16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--fg); transition: background-color .5s, color .5s; }
+  body { font-family: var(--mono); font-size: 12px; letter-spacing: .02em; overflow: hidden; -webkit-font-smoothing: antialiased; }
+
+  ascii-logo { position: fixed; inset: 0; display: block; cursor: grab; touch-action: none; }
+  ascii-logo.is-dragging { cursor: grabbing; }
+  ascii-logo canvas { display: block; width: 100%; height: 100%; font-family: var(--mono); opacity: 0; transition: opacity .6s; }
+  ascii-logo canvas.is-ready { opacity: 1; }
+
+  .hud { position: fixed; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center;
+         padding: 18px 22px; pointer-events: none; z-index: 2; }
+  .hud.top { top: 0; }
+  .hud.bottom { bottom: 0; }
+  .hud > * { pointer-events: auto; }
+  .brand { display: flex; gap: 10px; align-items: center; text-transform: uppercase; }
+  .brand b { color: var(--accent); font-weight: 500; }
+  .brand span { color: var(--muted); }
+  .stat { color: var(--muted); text-transform: uppercase; font-variant-numeric: tabular-nums; }
+
+  .controls { display: flex; gap: 6px; flex-wrap: wrap; }
+  .controls button {
+    font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line);
+    padding: 7px 11px; border-radius: 999px; cursor: pointer; text-transform: uppercase; letter-spacing: .06em;
+    transition: border-color .2s, color .2s, background-color .2s;
+  }
+  .controls button:hover { border-color: var(--accent); color: var(--accent); }
+  .controls button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .hint { color: var(--muted); text-transform: uppercase; }
+  .hint kbd { font: inherit; color: var(--fg); }
+
+  .cursor { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 3; opacity: 0; transition: opacity .3s; }
+  .cursor.is-on { opacity: 1; }
+  .cursor i { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); }
+  .cursor .ring { width: 38px; height: 38px; border: 1px solid var(--fg); opacity: .55; transition: width .35s cubic-bezier(.2,.8,.2,1), height .35s cubic-bezier(.2,.8,.2,1), opacity .3s; }
+  .cursor .dot { width: 5px; height: 5px; background: var(--accent); }
+  .cursor.is-down .ring { width: 22px; height: 22px; opacity: .9; }
+  @media (pointer: fine) { ascii-logo, ascii-logo.is-dragging { cursor: none; } }
+  @media (pointer: coarse) { .cursor { display: none; } }
+  .fallback { position: fixed; inset: 0; display: none; place-items: center; color: var(--muted); }
+
+  @media (max-width: 640px) {
+    .hud.bottom { flex-direction: column-reverse; gap: 12px; align-items: flex-start; }
+    .stat { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<ascii-logo role="img" aria-label="Logo Ageno jako obracająca się bryła narysowana znakami ASCII">
+  <canvas data-logo-canvas></canvas>
+</ascii-logo>
+
+<header class="hud top">
+  <div class="brand"><b>▲ Ageno</b><span>/ ascii mark</span></div>
+  <div class="stat" data-stat>— × —</div>
+</header>
+
+<footer class="hud bottom">
+  <div class="hint">Przeciągnij <kbd>↻</kbd> · kliknij <kbd>✦</kbd> · najedź <kbd>◎</kbd></div>
+  <div class="controls">
+    <button type="button" data-mode aria-pressed="false" title="Porównaj z klasyczną rampą jasności (M)">Rampa</button>
+    <button type="button" data-theme-toggle title="Zmień motyw (T)">Jasny</button>
+    <button type="button" data-replay title="Odtwórz intro (R)">Replay</button>
+  </div>
+</footer>
+
+<div class="cursor" aria-hidden="true"><i class="ring"></i><i class="dot"></i></div>
+<div class="fallback">WebGL2 jest niedostępny w tej przeglądarce.</div>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { SVGLoader } from "three/addons/loaders/SVGLoader.js";
+
+// Colours go straight to the screen untouched: keep them in sRGB.
+THREE.ColorManagement.enabled = false;
+
+/* ------------------------------------------------------------------ */
+/*  Ageno mark (vertical, 758 × 758)                                   */
+/* ------------------------------------------------------------------ */
+const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 758 758">
+<path fill="#231430" d="M678.625 723.69C684.756 723.69 690.332 722.58 695.328 720.335C700.348 718.091 704.597 715.032 708.12 711.159C711.644 707.287 714.372 702.724 716.303 697.495C718.258 692.266 719.223 686.592 719.223 680.475C719.223 674.358 718.258 668.685 716.303 663.456C714.348 658.227 711.62 653.688 708.12 649.791C704.597 645.919 700.348 642.86 695.328 640.616C690.308 638.371 684.756 637.261 678.625 637.261C672.495 637.261 666.919 638.371 661.923 640.616C656.902 642.86 652.606 645.919 649.034 649.791C645.438 653.664 642.686 658.227 640.731 663.456C638.776 668.685 637.81 674.358 637.81 680.475C637.81 686.592 638.776 692.266 640.731 697.495C642.686 702.724 645.438 707.262 649.034 711.159C652.63 715.032 656.927 718.091 661.923 720.335C666.919 722.58 672.495 723.69 678.625 723.69ZM678.625 757.728C667.112 757.728 656.492 755.829 646.765 752.031C637.038 748.232 628.59 742.929 621.422 736.146C614.253 729.363 608.629 721.223 604.598 711.751C600.568 702.28 598.54 691.871 598.54 680.525C598.54 669.178 600.568 658.77 604.598 649.298C608.629 639.826 614.253 631.687 621.422 624.904C628.59 618.12 637.062 612.817 646.765 609.019C656.492 605.22 667.112 603.321 678.625 603.321C689.994 603.321 700.566 605.22 710.365 609.019C720.165 612.817 728.612 618.12 735.709 624.904C742.805 631.687 748.38 639.826 752.411 649.298C756.442 658.77 758.469 669.178 758.469 680.525C758.469 691.871 756.442 702.28 752.411 711.751C748.38 721.223 742.805 729.363 735.709 736.146C728.612 742.929 720.165 748.232 710.365 752.031C700.566 755.829 689.994 757.728 678.625 757.728ZM548.795 755.04L485.532 668.636V755.04H446.938V605.738H486.643L547.226 687.9V605.738H586.037V755.04H548.795ZM319.497 755.04V605.738H429.198V639.308H358.091V662.593H427.629V696.163H358.091V721.47H429.198V755.04H319.497ZM230.191 757.728C219.861 757.728 210.037 755.928 200.696 752.351C191.355 748.775 183.125 743.62 176.028 736.91C168.932 730.201 163.284 722.111 159.085 712.615C154.909 703.143 152.809 692.438 152.809 680.5C152.809 668.71 154.933 658.03 159.205 648.484C163.477 638.938 169.27 630.799 176.584 624.09C183.921 617.381 192.465 612.225 202.265 608.649C212.064 605.072 222.564 603.272 233.787 603.272C242.163 603.272 249.718 604.283 256.452 606.306C263.186 608.328 269.172 611.017 274.409 614.371C279.647 617.726 284.209 621.598 288.095 626.013C291.981 630.404 295.191 634.942 297.749 639.555L265.455 656.352C262.607 651.419 258.455 647.029 253 643.156C247.545 639.284 241.149 637.335 233.812 637.335C227.681 637.335 222.081 638.42 216.988 640.591C211.895 642.762 207.503 645.771 203.761 649.668C200.02 653.54 197.148 658.128 195.121 663.431C193.093 668.734 192.103 674.432 192.103 680.549C192.103 686.666 193.117 692.34 195.121 697.569C197.148 702.798 200.02 707.336 203.761 711.233C207.503 715.106 211.92 718.165 216.988 720.409C222.081 722.654 227.681 723.764 233.812 723.764C242.187 723.764 249.187 721.716 254.786 717.597C260.386 713.503 264.465 708.594 267.024 702.946H227.753V669.154H309.407C309.407 683.337 307.573 695.916 303.904 706.868C300.236 717.844 294.974 727.093 288.095 734.617C281.216 742.164 272.889 747.887 263.089 751.858C253.266 755.755 242.308 757.728 230.191 757.728ZM80.7612 643.773L61.6932 699.961H99.6119L80.7612 643.773ZM117.545 755.04L110.135 733.556H51.1456L43.7356 755.04H0L56.3108 605.738H104.994L161.305 755.04H117.545Z"/>
+<path fill="#FF6B00" d="M375.508 363.483H306.975L341.242 302.998L375.508 242.514L409.774 302.998L444.041 363.483H375.508ZM374.944 483.815H375.478H649.579L512.543 241.908L375.508 0L238.472 241.908L101.407 483.815H238.977L272.709 424.301L306.975 363.816L341.242 424.301L374.944 483.815Z"/>
+</svg>`;
+
+/* ------------------------------------------------------------------ */
+/*  Config                                                             */
+/* ------------------------------------------------------------------ */
+const CONFIG = {
+  cellW: 7,            // base cell width (CSS px)
+  lineRatio: 1.65,     // cell height / width
+  maxCells: 15000,     // grid target; cells grow past this
+  sceneCellPx: 12,     // scene-target pixels per cell row
+  contrast: 1.7,
+  edgeContrast: 3.2,
+  fitHeight: 980,      // logo units that must fit vertically
+};
+
+const THEMES = {
+  dark:  { bg: "#120a18", inkA: "#ff6b00", inkB: "#ede6f5", paper: 0 },
+  light: { bg: "#f5f1ea", inkA: "#f25c00", inkB: "#231430", paper: 1 },
+};
+
+const GLYPHS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("");
+const RAMP = " .:-=+*#%@";
+const RAMP_IDX = [...RAMP].map(c => c.charCodeAt(0) - 32);
+
+const INNER_SAMPLES = [
+  [0.28, 0.26], [0.72, 0.14],
+  [0.28, 0.56], [0.72, 0.44],
+  [0.28, 0.86], [0.72, 0.74],
+];
+const OUTER_SAMPLES = [
+  [0.28, -0.22], [0.72, -0.30],   // above
+  [-0.26, 0.18], [1.26, 0.06],    // upper sides
+  [-0.26, 0.56], [1.26, 0.44],    // middle sides
+  [-0.26, 0.94], [1.26, 0.82],    // lower sides
+  [0.28, 1.22], [0.72, 1.14],     // below
+];
+
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ------------------------------------------------------------------ */
+/*  Shaders                                                            */
+/* ------------------------------------------------------------------ */
+const sceneVert = /* glsl */`
+uniform vec3 uDome;
+out vec3 vN;
+out vec3 vView;
+void main() {
+  vec3 n = normal;
+  // Domed caps: an unnormalised sphere normal is linear in position,
+  // so interpolating it across the big cap triangles is exact.
+  if (abs(n.z) > 0.92) n = vec3((position.xy - uDome.xy) / uDome.z, sign(n.z));
+  vN = normalMatrix * n;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vView = mv.xyz;
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const sceneFrag = /* glsl */`
+uniform float uMat;
+uniform float uPaper;
+uniform float uTime;
+uniform float uSheen;   // sweep position, -1..1 across the frame
+uniform float uFlat;    // 1 = evenly lit (wordmark legibility)
+in vec3 vN;
+in vec3 vView;
+out vec4 outColor;
+void main() {
+  vec3 N = normalize(vN);
+  vec3 V = normalize(-vView);
+  float a = uTime * 0.22;
+  vec3 L1 = normalize(vec3(-0.55 + 0.4 * sin(a), 0.7 + 0.2 * cos(a * 1.3), 0.85));
+  vec3 L2 = normalize(vec3(0.9, -0.35, 0.35));
+  float d1 = max(dot(N, L1), 0.0);
+  float d2 = max(dot(N, L2), 0.0);
+  float spec = pow(max(dot(N, normalize(L1 + V)), 0.0), 36.0);
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  float lit = 0.10 + 0.70 * d1 + 0.22 * d2 + 0.40 * spec + 0.22 * rim;
+  // a soft diagonal sheen that sweeps across the frame now and then
+  float s = dot(vView.xy, normalize(vec2(1.0, 0.55))) / 520.0;
+  float band = exp(-pow((s - uSheen * 1.6) / 0.16, 2.0));
+  lit += band * 0.55 * max(dot(N, V), 0.0);
+  lit = clamp(lit, 0.0, 1.0);
+  float tone = mix(lit, mix(0.18, 1.0, 1.0 - lit), uPaper);
+  // the wordmark stays a solid, evenly inked slab in both themes
+  tone = mix(tone, 0.78 + 0.12 * d1 + band * 0.12, uFlat);
+  outColor = vec4(tone, uMat, 0.0, 1.0);
+}`;
+
+const quadVert = /* glsl */`
+void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+const vec2List = a => a.map(([x, y]) => `vec2(${x.toFixed(3)}, ${y.toFixed(3)})`).join(", ");
+
+const cellFrag = /* glsl */`
+precision highp float;
+uniform sampler2D tScene;
+uniform sampler2D tShapes;
+uniform vec2 uSceneSize;
+uniform vec2 uGrid;
+uniform int uGlyphCount;
+uniform float uTime;
+uniform float uReveal;
+uniform float uMode;
+uniform float uBurst;
+uniform float uLine;
+uniform vec3 uMouse;          // cell x, cell y, radius in cell widths
+uniform float uWell;          // repulsion strength (0 = off)
+uniform vec2 uVel;            // wake offset in cells
+uniform vec4 uRing;           // click ring: cell x, cell y, progress, amplitude
+uniform int uRamp[${RAMP_IDX.length}];
+out vec4 outColor;
+
+const float CONTRAST = ${CONFIG.contrast.toFixed(2)};
+const float EDGE_CONTRAST = ${CONFIG.edgeContrast.toFixed(2)};
+const vec2 INNER[6] = vec2[6](${vec2List(INNER_SAMPLES)});
+const vec2 OUTER[10] = vec2[10](${vec2List(OUTER_SAMPLES)});
+const vec2 RING[6] = vec2[6](vec2(1.0, 0.0), vec2(0.5, 0.866), vec2(-0.5, 0.866),
+                             vec2(-1.0, 0.0), vec2(-0.5, -0.866), vec2(0.5, -0.866));
+
+vec2 cellPx;
+vec2 cellBase;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+vec4 fetchTap(vec2 p) {
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= uSceneSize.x || p.y >= uSceneSize.y) return vec4(0.0);
+  return texture(tScene, p / uSceneSize);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Particle-style repulsion. Every point of the mark is treated as a particle
+// pushed out by  r = r0 + A·exp(-(r0/R)²). Rendering needs the inverse, so we
+// solve for r0 with a few Newton steps. Inside the hole there is no source
+// (empty), and just outside it the pushed material piles up: the density
+// term boosts tone there, so the rim prints in heavier glyphs.
+float gDens;
+vec2 applyRing(vec2 p, vec2 q);
+vec2 warp(vec2 p) {
+  gDens = 1.0;
+  vec2 q = p;
+
+  if (uWell > 0.0) {
+    vec2 m = uMouse.xy * cellPx;
+    float R = uMouse.z * cellPx.x;
+    vec2 d = p - m;
+    float r = length(d);
+    // beyond ~3.3 R the push is below e^-10: leave the point alone
+    if (r > R * 3.3) return applyRing(p, q);
+    float ang = atan(d.y, d.x);
+    float edge = vnoise(vec2(ang * 2.2 + uTime * 0.4, uTime * 0.3)) * 0.7
+               + vnoise(vec2(ang * 6.0 - uTime * 0.9, 3.1)) * 0.3;
+    float A = uWell * R * (0.86 + edge * 0.28);
+    if (r < A) {
+      gDens = 0.0;
+      return vec2(-1e5);
+    }
+    float r0 = max(r - A * exp(-(r * r) / (R * R)), 0.0);
+    float fp = 1.0;
+    for (int i = 0; i < 5; i++) {
+      float e = exp(-(r0 * r0) / (R * R));
+      float f = r0 + A * e - r;
+      fp = max(1.0 - 2.0 * A * r0 / (R * R) * e, 0.05);
+      r0 = max(r0 - f / fp, 0.0);
+    }
+    gDens = clamp(r0 / max(r * fp, 1e-3), 0.0, 3.5);
+    vec2 dir = r > 1e-3 ? d / r : vec2(0.0);
+    q = m + dir * r0;
+    // a little turbulence where the material is being shoved
+    float infl = exp(-(r0 * r0) / (R * R * 1.6));
+    vec2 nq = p / R * 1.7 + vec2(uTime * 0.25, -uTime * 0.2);
+    q += (vec2(vnoise(nq), vnoise(nq + 19.7)) - 0.5) * R * 0.18 * infl * uWell;
+    q -= uVel * cellPx * infl;
+  }
+
+  return applyRing(p, q);
+}
+
+vec2 applyRing(vec2 p, vec2 q) {
+  if (uRing.w > 0.0) {
+    vec2 rc = uRing.xy * cellPx;
+    vec2 rd = p - rc;
+    float rr = length(rd);
+    float front = uRing.z * cellPx.x * 34.0;
+    float w = cellPx.x * (3.0 + uRing.z * 6.0);
+    float dz = (rr - front) / w;
+    if (abs(dz) > 3.0) return q;
+    float g = exp(-dz * dz);
+    q -= (rr > 1e-3 ? rd / rr : vec2(0.0)) * g * uRing.w * cellPx.x * 2.6;
+  }
+  return q;
+}
+
+vec4 sampleCircle(vec2 c) {
+  vec2 middle = warp(cellBase + vec2(c.x, 1.0 - c.y) * cellPx);
+  float dens = gDens;
+  float r = cellPx.y * 0.161;
+  vec4 acc = fetchTap(middle);
+  for (int k = 0; k < 6; k++) acc += fetchTap(middle + RING[k] * r);
+  acc /= 7.0;
+  // piled-up material reads brighter (denser glyphs)
+  acc.r = min(acc.r * mix(1.0, dens, 0.5), acc.a);
+  return acc;
+}
+
+float dirContrast(float value, float ext) {
+  float peak = max(value, ext);
+  if (peak < 1e-4) return value;
+  return pow(value / peak, EDGE_CONTRAST) * peak;
+}
+
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy);
+  cellPx = uSceneSize / uGrid;
+  cellBase = cell * cellPx;
+
+  float v[6];
+  float e[10];
+  float matAcc = 0.0, covAcc = 0.0, mean = 0.0;
+
+  for (int i = 0; i < 6; i++) {
+    vec4 t = sampleCircle(INNER[i]);
+    v[i] = t.r;            // tone × coverage (background is 0)
+    mean += t.r;
+    matAcc += t.g;
+    covAcc += t.a;
+  }
+  mean /= 6.0;
+  int best = 0;
+  // Empty cell (most of the screen): skip the 10 neighbour taps and the
+  // 95-glyph search; the answer is a space anyway.
+  if (covAcc > 1e-3) {
+  for (int j = 0; j < 10; j++) e[j] = sampleCircle(OUTER[j]).r;
+
+  // Push each inner sample down when a neighbour in its direction is brighter.
+  v[0] = dirContrast(v[0], max(max(e[0], e[1]), max(e[2], e[4])));
+  v[1] = dirContrast(v[1], max(max(e[0], e[1]), max(e[3], e[5])));
+  v[2] = dirContrast(v[2], max(e[2], max(e[4], e[6])));
+  v[3] = dirContrast(v[3], max(e[3], max(e[5], e[7])));
+  v[4] = dirContrast(v[4], max(max(e[4], e[6]), max(e[8], e[9])));
+  v[5] = dirContrast(v[5], max(max(e[5], e[7]), max(e[8], e[9])));
+
+  float peak = 0.0;
+  for (int i = 0; i < 6; i++) peak = max(peak, v[i]);
+  if (peak > 1e-4) {
+    for (int i = 0; i < 6; i++) v[i] = pow(v[i] / peak, CONTRAST) * peak;
+  }
+
+  if (uMode > 0.5) {
+    best = uRamp[clamp(int(mean * ${RAMP_IDX.length}.0), 0, ${RAMP_IDX.length - 1})];
+  } else {
+    float bestD = 1e9;
+    for (int g = 0; g < uGlyphCount; g++) {
+      float d = 0.0;
+      for (int i = 0; i < 6; i++) {
+        float diff = v[i] - texelFetch(tShapes, ivec2(i, g), 0).r;
+        d += diff * diff;
+      }
+      if (d < bestD) { bestD = d; best = g; }
+    }
+  }
+  }
+
+  // ---- motion layer: reveal sweep, hover scramble, bursts -----------
+  bool has = covAcc > 0.06;
+  float tick = floor(uTime * 16.0);
+  float rnd = hash(cell + tick * vec2(17.31, 3.17));
+  int scramble = 1 + int(hash(cell * 1.7 + tick * vec2(5.13, 11.7)) * 93.0);
+
+  float sweep = hash(cell * 0.913) * 0.32 + (1.0 - (cell.y + 0.5) / uGrid.y) * 0.68;
+  if (sweep > uReveal) {
+    best = 0;
+  } else if (sweep > uReveal - 0.14 && has) {
+    best = scramble;
+  }
+
+  if (has && rnd < uBurst) best = scramble;
+
+  vec2 wc = warp((cell + 0.5) * cellPx);
+  float rim = gDens;
+
+  // twinkle: a few cells on the compressed rim flash a star glyph
+  if (uWell > 0.0) {
+    float tw = hash(cell * 3.1 + floor(uTime * 9.0) * vec2(2.7, 8.3));
+    if (has && rim > 1.5 && tw < (rim - 1.5) * 0.07) best = tw < (rim - 1.5) * 0.025 ? 10 : 11;  // '*' '+'
+  }
+
+  // background: a sparse field of dim dots, sampled through the same warp,
+  // so it parts around the cursor and thickens on the rim like the mark does
+  float isBg = 0.0;
+  if (!has && best == 0 && sweep < uReveal - 0.2 && rim > 0.0) {
+    vec2 bc = floor(wc / cellPx);
+    float hb = hash(bc * 0.731 + 4.2);
+    vec2 uv = (cell + 0.5) / uGrid - 0.5;
+    float vign = 1.0 - smoothstep(0.25, 0.75, length(uv * vec2(1.0, 0.8)));
+    float density = 0.055 * (0.35 + 0.65 * vign) * mix(1.0, rim, 0.8);
+    float tw = 0.5 + 0.5 * sin(uTime * (0.6 + hb * 1.4) + hb * 40.0);
+    if (hb < density && tw > 0.25) {
+      float pick = hash(bc + 9.1);
+      best = pick < 0.82 ? 14 : (pick < 0.94 ? 26 : 11);   // '.' ':' '+'
+      isBg = tw;
+    }
+  }
+
+  // ---- thin-film iridescence (oil on water) around the cursor -------
+  // intensity: soft halo that trails the motion, strongest on the rim;
+  // phase: film thickness = distance + slowly flowing noise
+  float irid = 0.0, rr = 0.0;
+  if (uWell > 0.0) {
+    vec2 mC = uMouse.xy - uVel * 1.4;
+    vec2 dc = (cell + 0.5 - mC) * vec2(1.0, cellPx.y / cellPx.x);
+    rr = length(dc) / uMouse.z;
+    float halo = exp(-rr * rr / 3.2);
+    irid = halo * min(uWell / 0.48, 1.2) * 0.7 + clamp(rim - 1.0, 0.0, 1.0) * 0.45;
+  }
+  if (uRing.w > 0.0) {
+    vec2 rd = (cell + 0.5 - uRing.xy) * vec2(1.0, cellPx.y / cellPx.x);
+    float dz = (length(rd) - uRing.z * 34.0) / (3.0 + uRing.z * 6.0);
+    irid += exp(-dz * dz) * uRing.w * 0.9;
+  }
+  irid = clamp(irid, 0.0, 1.0);
+  float flow = vnoise(cell * vec2(0.07, 0.115) + vec2(uTime * 0.11, -uTime * 0.07))
+             + 0.5 * vnoise(cell * vec2(0.17, 0.28) - vec2(uTime * 0.16, uTime * 0.05));
+  float phase = fract(rr * 0.32 + flow * 0.85 + uTime * 0.025);
+
+  float mat = covAcc > 1e-4 ? matAcc / covAcc : 0.0;
+  float packed = (mat > 0.5 ? 0.5 : 0.0) + irid * 0.498;
+  outColor = vec4(packed, phase, isBg, float(best) / 255.0);
+}`;
+
+const postFrag = /* glsl */`
+precision highp float;
+uniform sampler2D tCells;
+uniform sampler2D tAtlas;
+uniform vec2 uGrid;
+uniform vec2 uCellDev;
+uniform vec2 uOffset;
+uniform vec2 uAtlasSize;
+uniform vec2 uPad;
+uniform vec2 uInner;
+uniform float uBleed;
+uniform vec3 uBg;
+uniform vec3 uInkA;
+uniform vec3 uInkB;
+uniform float uPaper;
+out vec4 outColor;
+void main() {
+  vec2 cp = (gl_FragCoord.xy - uOffset) / uCellDev;
+  vec2 cell = floor(cp);
+  if (cell.x < 0.0 || cell.y < 0.0 || cell.x >= uGrid.x || cell.y >= uGrid.y) {
+    outColor = vec4(uBg, 1.0);
+    return;
+  }
+  vec4 c = texelFetch(tCells, ivec2(cell), 0);
+  int idx = int(c.a * 255.0 + 0.5);
+  vec2 local = fract(cp);
+  vec2 px = vec2(float(idx % 10) * uPad.x + uBleed + local.x * uInner.x,
+                 float(idx / 10) * uPad.y + uBleed + (1.0 - local.y) * uInner.y);
+  float mask = texture(tAtlas, vec2(px.x / uAtlasSize.x, 1.0 - px.y / uAtlasSize.y)).a;
+  float mat = step(0.5, c.r);
+  float irid = clamp((c.r - mat * 0.5) * 2.0, 0.0, 1.0);
+  vec3 ink = mix(uInkA, uInkB, mat);
+  // thin-film palette: magenta -> violet -> teal -> gold, never pure rainbow
+  vec3 film = 0.55 + 0.45 * cos(6.28318 * (c.g + vec3(0.0, 0.30, 0.62)));
+  film = mix(film, film * vec3(0.95, 0.85, 1.05), 0.5);
+  film = mix(film, film * 0.5, uPaper);
+  ink = mix(ink, film, irid * 0.62);
+  if (c.b > 0.0) ink = mix(uBg, mix(uInkB, film, irid * 0.85), 0.12 + 0.18 * c.b + irid * 0.35);
+  outColor = vec4(mix(uBg, ink, mask), 1.0);
+}`;
+
+/* ------------------------------------------------------------------ */
+/*  The element                                                        */
+/* ------------------------------------------------------------------ */
+class AsciiLogo extends HTMLElement {
+  #canvas; #renderer; #scene; #camera; #group;
+  #sceneTarget; #cellTarget; #frame; #frameCamera; #quad;
+  #sceneMats = []; #cellMat; #postMat;
+  #atlasCanvas; #atlasTex; #shapeTex;
+  #w = 0; #h = 0; #dpr = 1; #cols = 0; #rows = 0; #cellW = 0; #cellH = 0; #atlasKey = "";
+  #last = 0; #time = 0;
+  #rot = { x: 0, y: 0 }; #target = { x: 0, y: 0 }; #vel = { x: 0, y: 0 };
+  #drag = null; #mouse = { x: -999, y: -999, r: 0 }; #well = { x: -999, y: -999, vx: 0, vy: 0 }; #mvel = { x: 0, y: 0 }; #prevMouse = null; #excite = 0; #touch = false;
+  #running = false;
+  #sceneTime = { value: 0 };
+  #sceneSheen = { value: -2 };
+
+  // animated by GSAP
+  fx = { sheen: -2, ring: 0, ringAmp: 0, ringX: 0, ringY: 0, reveal: 0, spin: 0, tilt: 0, zoom: 1, burst: 0, hover: 0, mode: 0, paper: 0 };
+  colors = { bg: new THREE.Color(), inkA: new THREE.Color(), inkB: new THREE.Color() };
+
+  async connectedCallback() {
+    this.#canvas = this.querySelector("[data-logo-canvas]");
+    try {
+      await this.#init();
+    } catch (err) {
+      console.error(err);
+      document.querySelector(".fallback").style.display = "grid";
+      return;
+    }
+    this.dispatchEvent(new CustomEvent("ready"));
+  }
+
+  async #init() {
+    const font = getComputedStyle(this.#canvas).fontFamily;
+    try { await document.fonts.load(`500 24px ${font}`); } catch (_) {}
+    this.#font = font;
+
+    const renderer = new THREE.WebGLRenderer({ canvas: this.#canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
+    if (!renderer.capabilities.isWebGL2) throw new Error("WebGL2 required");
+    renderer.debug.onShaderError = () => { throw new Error("ascii-logo: shader failed to compile"); };
+    renderer.setClearColor(0x000000, 0);
+    this.#renderer = renderer;
+
+    this.#buildScene();
+    this.#buildPasses();
+    this.#resize();
+
+    new ResizeObserver(() => this.#resize()).observe(this);
+    this.#bindPointer();
+
+    // render only while visible: off-screen or hidden tabs cost nothing
+    new IntersectionObserver(([entry]) => {
+      this.#inView = entry.isIntersecting;
+      this.#wake();
+    }).observe(this);
+    document.addEventListener("visibilitychange", () => this.#wake());
+    this.#running = true;
+    this.#wake();
+    requestAnimationFrame(() => this.#canvas.classList.add("is-ready"));
+  }
+  #font = "monospace";
+
+  /* ---------- geometry ---------- */
+  #buildScene() {
+    this.#scene = new THREE.Scene();
+    this.#camera = new THREE.PerspectiveCamera(18, 1, 10, 20000);
+    this.#group = new THREE.Group();
+    this.#scene.add(this.#group);
+
+    const data = new SVGLoader().parse(LOGO_SVG);
+    for (const path of data.paths) {
+      const isMark = /ff6b00/i.test(path.userData.style.fill || path.color.getHexString());
+      const shapes = SVGLoader.createShapes(path);
+      const depth = isMark ? 96 : 10;
+      const geo = new THREE.ExtrudeGeometry(shapes, {
+        depth,
+        curveSegments: 18,
+        bevelEnabled: true,
+        bevelThickness: isMark ? 16 : 2,
+        bevelSize: isMark ? 7 : 1,
+        bevelOffset: 0,
+        bevelSegments: 5,
+      });
+      geo.translate(-379, -379, -depth / 2);
+      geo.scale(1, -1, 1);
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      const cx = (bb.min.x + bb.max.x) / 2, cy = (bb.min.y + bb.max.y) / 2;
+      const half = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y) / 2;
+
+      const mat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: sceneVert,
+        fragmentShader: sceneFrag,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uDome: { value: new THREE.Vector3(cx, cy, half * (isMark ? 0.95 : 2.5)) },
+          uMat: { value: isMark ? 0 : 1 },
+          uPaper: { value: 0 },
+          uTime: this.#sceneTime,
+          uSheen: this.#sceneSheen,
+          uFlat: { value: isMark ? 0 : 0.7 },
+        },
+      });
+      this.#sceneMats.push(mat);
+      this.#group.add(new THREE.Mesh(geo, mat));
+    }
+  }
+
+  /* ---------- passes ---------- */
+  #buildPasses() {
+    this.#sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      depthBuffer: true, samples: 4,
+    });
+    this.#cellTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+    });
+
+    this.#atlasCanvas = document.createElement("canvas");
+    this.#atlasTex = new THREE.CanvasTexture(this.#atlasCanvas);
+    this.#atlasTex.minFilter = THREE.LinearFilter;
+    this.#atlasTex.magFilter = THREE.LinearFilter;
+    this.#atlasTex.generateMipmaps = false;
+
+    this.#shapeTex = new THREE.DataTexture(new Float32Array(6 * GLYPHS.length), 6, GLYPHS.length, THREE.RedFormat, THREE.FloatType);
+    this.#shapeTex.minFilter = THREE.NearestFilter;
+    this.#shapeTex.magFilter = THREE.NearestFilter;
+
+    this.#cellMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: quadVert,
+      fragmentShader: cellFrag,
+      depthTest: false, depthWrite: false,
+      uniforms: {
+        tScene: { value: this.#sceneTarget.texture },
+        tShapes: { value: this.#shapeTex },
+        uSceneSize: { value: new THREE.Vector2() },
+        uGrid: { value: new THREE.Vector2() },
+        uGlyphCount: { value: GLYPHS.length },
+        uTime: { value: 0 },
+        uReveal: { value: 0 },
+        uMode: { value: 0 },
+        uBurst: { value: 0 },
+        uLine: { value: CONFIG.lineRatio },
+        uMouse: { value: new THREE.Vector3() },
+        uWell: { value: 0 },
+        uVel: { value: new THREE.Vector2() },
+        uRing: { value: new THREE.Vector4() },
+        uRamp: { value: RAMP_IDX },
+      },
+    });
+
+    this.#postMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: quadVert,
+      fragmentShader: postFrag,
+      depthTest: false, depthWrite: false,
+      uniforms: {
+        tCells: { value: this.#cellTarget.texture },
+        tAtlas: { value: this.#atlasTex },
+        uGrid: { value: new THREE.Vector2() },
+        uCellDev: { value: new THREE.Vector2() },
+        uOffset: { value: new THREE.Vector2() },
+        uAtlasSize: { value: new THREE.Vector2() },
+        uPad: { value: new THREE.Vector2() },
+        uInner: { value: new THREE.Vector2() },
+        uBleed: { value: 0 },
+        uBg: { value: this.colors.bg },
+        uInkA: { value: this.colors.inkA },
+        uInkB: { value: this.colors.inkB },
+        uPaper: { value: 0 },
+      },
+    });
+
+    this.#frame = new THREE.Scene();
+    this.#frameCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.#quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.#cellMat);
+    this.#quad.frustumCulled = false;
+    this.#frame.add(this.#quad);
+  }
+
+  /* ---------- glyph atlas + shape vectors ---------- */
+  #bakeAtlas(cw, ch) {
+    const key = `${cw}x${ch}`;
+    if (key === this.#atlasKey) return;
+    this.#atlasKey = key;
+
+    const bleed = Math.max(8, Math.ceil(ch * 0.3));
+    const padW = cw + bleed * 2, padH = ch + bleed * 2;
+    const cols = 10, rows = 10;
+    const cvs = this.#atlasCanvas;
+    cvs.width = padW * cols;
+    cvs.height = padH * rows;
+    const ctx = cvs.getContext("2d", { willReadFrequently: true });
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `500 ${Math.floor(Math.min(ch * 0.92, cw / 0.58))}px ${this.#font}`;
+    for (let g = 0; g < GLYPHS.length; g++) {
+      ctx.fillText(GLYPHS[g], (g % cols) * padW + padW / 2, Math.floor(g / cols) * padH + padH / 2 + ch * 0.03);
+    }
+
+    // shape vectors: coverage in a disc around each of six points
+    const img = ctx.getImageData(0, 0, cvs.width, cvs.height).data;
+    const S = INNER_SAMPLES.length;
+    const vec = new Float32Array(S * GLYPHS.length);
+    const r = 0.26 * ch, r2 = r * r;
+    for (let g = 0; g < GLYPHS.length; g++) {
+      const ox = (g % cols) * padW + bleed, oy = Math.floor(g / cols) * padH + bleed;
+      for (let s = 0; s < S; s++) {
+        const cx = ox + INNER_SAMPLES[s][0] * cw, cy = oy + INNER_SAMPLES[s][1] * ch;
+        let sum = 0, n = 0;
+        for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
+          for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+            const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+            if (dx * dx + dy * dy > r2) continue;
+            sum += img[(y * cvs.width + x) * 4 + 3] / 255;
+            n++;
+          }
+        }
+        vec[g * S + s] = n ? sum / n : 0;
+      }
+    }
+    for (let s = 0; s < S; s++) {
+      let peak = 0;
+      for (let g = 0; g < GLYPHS.length; g++) peak = Math.max(peak, vec[g * S + s]);
+      if (peak > 0) for (let g = 0; g < GLYPHS.length; g++) vec[g * S + s] /= peak;
+    }
+    this.#shapeTex.image.data.set(vec);
+    this.#shapeTex.needsUpdate = true;
+    this.#atlasTex.needsUpdate = true;
+
+    const u = this.#postMat.uniforms;
+    u.uAtlasSize.value.set(cvs.width, cvs.height);
+    u.uPad.value.set(padW, padH);
+    u.uInner.value.set(cw, ch);
+    u.uBleed.value = bleed;
+  }
+
+  /* ---------- sizing ---------- */
+  #resize() {
+    const rect = this.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width)), h = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.#w = w; this.#h = h; this.#dpr = dpr;
+
+    // phones get finer type so the mark keeps enough columns to read
+    const base = w < 520 ? 5 : w < 900 ? 6 : CONFIG.cellW;
+    const raw = (w / base) * (h / (base * CONFIG.lineRatio));
+    const growth = raw > CONFIG.maxCells ? Math.sqrt(raw / CONFIG.maxCells) : 1;
+    this.#cellW = Math.round(base * growth);
+    this.#cellH = Math.round(this.#cellW * CONFIG.lineRatio);
+    this.#cols = Math.floor(w / this.#cellW);
+    this.#rows = Math.floor(h / this.#cellH);
+
+    this.#renderer.setPixelRatio(dpr);
+    this.#renderer.setSize(w, h, false);
+
+    const scale = CONFIG.sceneCellPx / this.#cellH;
+    const gridW = this.#cols * this.#cellW, gridH = this.#rows * this.#cellH;
+    const sw = Math.max(1, Math.round(gridW * scale)), sh = Math.max(1, Math.round(gridH * scale));
+    this.#sceneTarget.setSize(sw, sh);
+    this.#cellTarget.setSize(this.#cols, this.#rows);
+
+    const cw = Math.round(this.#cellW * dpr), ch = Math.round(this.#cellH * dpr);
+    this.#bakeAtlas(cw, ch);
+
+    const cu = this.#cellMat.uniforms;
+    cu.uSceneSize.value.set(sw, sh);
+    cu.uGrid.value.set(this.#cols, this.#rows);
+    const pu = this.#postMat.uniforms;
+    pu.uGrid.value.set(this.#cols, this.#rows);
+    pu.uCellDev.value.set(cw, ch);
+    const devW = Math.round(w * dpr), devH = Math.round(h * dpr);
+    pu.uOffset.value.set(Math.floor((devW - this.#cols * cw) / 2), Math.floor((devH - this.#rows * ch) / 2));
+
+    // camera framing
+    const aspect = gridW / gridH;
+    this.#camera.aspect = aspect;
+    const fov = THREE.MathUtils.degToRad(this.#camera.fov);
+    // fit by height on wide screens, by width on tall ones (logo is 758 wide)
+    const fitW = aspect < 0.8 ? 830 : CONFIG.fitHeight * 0.95;
+    const needH = Math.max(aspect < 0.8 ? 0 : CONFIG.fitHeight, fitW / aspect);
+    this.#baseDist = (needH / 2) / Math.tan(fov / 2);
+    this.#camera.updateProjectionMatrix();
+
+    const stat = document.querySelector("[data-stat]");
+    if (stat) stat.textContent = `${this.#cols} × ${this.#rows} · ${this.#cols * this.#rows} komórek`;
+  }
+  #baseDist = 2000;
+
+  /* ---------- pointer ---------- */
+  #bindPointer() {
+    const toCell = (e) => {
+      const r = this.getBoundingClientRect();
+      const ox = (r.width - this.#cols * this.#cellW) / 2, oy = (r.height - this.#rows * this.#cellH) / 2;
+      const x = (e.clientX - r.left - ox) / this.#cellW;
+      const y = this.#rows - (e.clientY - r.top - oy) / this.#cellH;
+      return { x, y };
+    };
+
+    this.addEventListener("pointerdown", (e) => {
+      this.setPointerCapture(e.pointerId);
+      this.#touch = e.pointerType !== "mouse";
+      if (this.#touch) {
+        // on touch the field lives under the finger while it is down
+        const c = toCell(e);
+        this.#mouse.x = this.#well.x = c.x;
+        this.#mouse.y = this.#well.y = c.y;
+        this.#well.vx = this.#well.vy = 0;
+        this.#prevMouse = null;
+        gsap.to(this.fx, { hover: 1, duration: 0.35, ease: "power2.out", overwrite: "auto" });
+      }
+      this.#drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: 0 };
+      this.classList.add("is-dragging");
+    });
+    this.addEventListener("pointermove", (e) => {
+      const c = toCell(e);
+      if (this.#mouse.x < -900) { this.#well.x = c.x; this.#well.y = c.y; }
+      this.#mouse.x = c.x; this.#mouse.y = c.y;
+      if (e.pointerType === "mouse" && !this.#drag && this.fx.hover < 1) gsap.to(this.fx, { hover: 1, duration: 0.8, ease: "power2.out", overwrite: "auto" });
+      if (!this.#drag) return;
+      const dx = e.clientX - this.#drag.x, dy = e.clientY - this.#drag.y;
+      const now = performance.now(), dt = Math.max(1, now - this.#drag.t) / 1000;
+      this.#target.y += dx * 0.009;
+      this.#target.x += dy * 0.009;
+      this.#vel.y = THREE.MathUtils.lerp(this.#vel.y, (dx * 0.009) / dt, 0.5);
+      this.#vel.x = THREE.MathUtils.lerp(this.#vel.x, (dy * 0.009) / dt, 0.5);
+      this.#drag.moved += Math.abs(dx) + Math.abs(dy);
+      this.#drag.x = e.clientX; this.#drag.y = e.clientY; this.#drag.t = now;
+    });
+    const end = (e) => {
+      if (!this.#drag) return;
+      const click = this.#drag.moved < 6;
+      if (performance.now() - this.#drag.t > 80) { this.#vel.x = 0; this.#vel.y = 0; }
+      this.#drag = null;
+      this.classList.remove("is-dragging");
+      if (click) this.pulse(this.#mouse.x, this.#mouse.y);
+      if (this.#touch) gsap.to(this.fx, { hover: 0, duration: 0.9, ease: "power2.inOut", overwrite: "auto" });
+    };
+    this.addEventListener("pointerup", end);
+    this.addEventListener("pointercancel", end);
+    this.addEventListener("pointerleave", () => gsap.to(this.fx, { hover: 0, duration: 1.1, ease: "power2.inOut", overwrite: "auto" }));
+  }
+
+  /* ---------- public animations (GSAP) ---------- */
+  intro() {
+    gsap.killTweensOf(this.fx, "reveal,spin,tilt,zoom");
+    this.#target.x = this.#target.y = this.#vel.x = this.#vel.y = 0;
+    this.#rot.x = this.#rot.y = 0;
+    const fx = this.fx;
+    this.#sheenTl?.kill();
+    Object.assign(fx, { reveal: 0, spin: -Math.PI * 1.35, tilt: 0.55, zoom: 1.55, sheen: -2 });
+    return gsap.timeline()
+      .to(fx, { spin: 0, duration: 2.6, ease: "expo.out" }, 0)
+      .to(fx, { tilt: 0, duration: 2.2, ease: "power3.out" }, 0)
+      .to(fx, { zoom: 1, duration: 2.4, ease: "expo.out" }, 0)
+      .to(fx, { reveal: 1.16, duration: reduceMotion ? 0.6 : 2.1, ease: "power2.inOut" }, 0.05)
+      .add(() => this.#startSheen(), 1.6);
+  }
+
+  #sheenTl = null;
+  #startSheen() {
+    if (reduceMotion) return;
+    this.#sheenTl?.kill();
+    this.#sheenTl = gsap.timeline({ repeat: -1, repeatDelay: 4.5 })
+      .fromTo(this.fx, { sheen: -1.2 }, { sheen: 1.2, duration: 2.2, ease: "power2.inOut" });
+  }
+
+  pulse(cx, cy) {
+    const fx = this.fx;
+    if (cx > -900) {
+      fx.ringX = cx; fx.ringY = cy;
+      gsap.fromTo(fx, { ring: 0, ringAmp: 1 }, { ring: 1, ringAmp: 0, duration: 1.5, ease: "power2.out", overwrite: "auto" });
+    }
+    gsap.timeline()
+      .to(fx, { zoom: 1.035, duration: 0.12, ease: "power2.out" }, 0)
+      .to(fx, { zoom: 1, duration: 1.1, ease: "elastic.out(1, 0.35)" }, 0.12);
+  }
+
+  setMode(m) {
+    gsap.timeline()
+      .to(this.fx, { burst: 0.9, duration: 0.18, ease: "power1.in" })
+      .add(() => { this.fx.mode = m; })
+      .to(this.fx, { burst: 0, duration: 0.5, ease: "power2.out" });
+  }
+
+  setTheme(name, instant = false) {
+    const t = THEMES[name];
+    const apply = () => {
+      this.fx.paper = t.paper;
+      for (const m of this.#sceneMats) m.uniforms.uPaper.value = t.paper;
+    };
+    const to = (key, hex, d) => {
+      const c = new THREE.Color(hex);
+      if (instant) return this.colors[key].copy(c);
+      return gsap.to(this.colors[key], { r: c.r, g: c.g, b: c.b, duration: d, ease: "power2.inOut" });
+    };
+    if (instant) { apply(); to("bg", t.bg); to("inkA", t.inkA); to("inkB", t.inkB); return; }
+    const tl = gsap.timeline();
+    tl.to(this.fx, { burst: 1, duration: 0.22, ease: "power1.in" }, 0)
+      .add(apply, 0.22)
+      .add(to("bg", t.bg, 0.5), 0)
+      .add(to("inkA", t.inkA, 0.5), 0)
+      .add(to("inkB", t.inkB, 0.5), 0)
+      .to(this.fx, { burst: 0, duration: 0.6, ease: "power2.out" }, 0.3);
+  }
+
+  /* ---------- frame ---------- */
+  #inView = true;
+  #raf = 0;
+  #wake() {
+    const active = this.#running && this.#inView && !document.hidden;
+    if (active && !this.#raf) {
+      this.#last = 0;   // no time jump after a pause
+      this.#raf = requestAnimationFrame(t => this.#loop(t));
+    } else if (!active && this.#raf) {
+      cancelAnimationFrame(this.#raf);
+      this.#raf = 0;
+    }
+  }
+
+  #loop(now) {
+    this.#raf = 0;
+    if (!this.#running || !this.#inView || document.hidden) return;
+    this.#raf = requestAnimationFrame(t => this.#loop(t));
+    const dt = Math.min(0.05, this.#last ? (now - this.#last) / 1000 : 0.016);
+    this.#last = now;
+    this.#time += dt;
+    this.#update(dt);
+    this.#render();
+  }
+
+  #update(dt) {
+    const damp = (a, b, lambda) => THREE.MathUtils.damp(a, b, lambda, dt);
+    const t = this.#time;
+    const idle = reduceMotion ? 0 : 1;
+    if (!this.#drag) {
+      // inertia, then ease back to a gently floating rest pose
+      this.#target.x += this.#vel.x * dt;
+      this.#target.y += this.#vel.y * dt;
+      this.#vel.x = damp(this.#vel.x, 0, 3.2);
+      this.#vel.y = damp(this.#vel.y, 0, 3.2);
+      const restY = Math.sin(t * 0.45) * 0.24 * idle;
+      const restX = Math.sin(t * 0.33 + 1.2) * 0.12 * idle;
+      // unwrap y so a flung logo settles to the nearest front-facing turn
+      const turns = Math.round((this.#target.y - restY) / (Math.PI * 2));
+      this.#target.y = damp(this.#target.y, restY + turns * Math.PI * 2, 1.1);
+      this.#target.x = damp(this.#target.x, restX, 1.4);
+    }
+    this.#target.x = THREE.MathUtils.clamp(this.#target.x, -1.2, 1.2);
+    this.#rot.x = damp(this.#rot.x, this.#target.x, 9);
+    this.#rot.y = damp(this.#rot.y, this.#target.y, 9);
+
+    const fx = this.fx;
+    this.#group.rotation.set(this.#rot.x + fx.tilt, this.#rot.y + fx.spin, 0);
+    this.#group.position.y = Math.sin(t * 0.8) * 8 * idle;
+    this.#camera.position.set(0, 0, this.#baseDist * fx.zoom);
+    this.#camera.lookAt(0, 0, 0);
+
+    const cu = this.#cellMat.uniforms;
+    cu.uTime.value = t;
+    this.#sceneTime.value = t;
+    this.#sceneSheen.value = fx.sheen;
+    cu.uReveal.value = fx.reveal;
+    cu.uMode.value = fx.mode;
+    cu.uBurst.value = fx.burst;
+    // cursor velocity (cells / s), smoothed
+    if (this.#prevMouse && this.#mouse.x > -900) {
+      const ivx = (this.#mouse.x - this.#prevMouse.x) / Math.max(dt, 1e-3);
+      const ivy = (this.#mouse.y - this.#prevMouse.y) / Math.max(dt, 1e-3);
+      this.#mvel.x = damp(this.#mvel.x, ivx, 10);
+      this.#mvel.y = damp(this.#mvel.y, ivy, 10);
+    }
+    this.#prevMouse = { x: this.#mouse.x, y: this.#mouse.y };
+    // the field rides an under-damped spring: it lags, overshoots, settles
+    const w = this.#well, K = 70, C = 12;
+    w.vx += (-K * (w.x - this.#mouse.x) - C * w.vx) * dt;
+    w.vy += (-K * (w.y - this.#mouse.y) - C * w.vy) * dt;
+    w.x += w.vx * dt; w.y += w.vy * dt;
+    const speed = Math.hypot(this.#mvel.x, this.#mvel.y);
+    // hole size follows mouse speed: opens quickly when moving, relaxes slowly when still
+    const want = Math.min(speed / 45, 1);
+    this.#excite = damp(this.#excite, want, want > this.#excite ? 3.5 : 1.2);
+    const excite = this.#excite;
+    const breathe = 1 + Math.sin(t * 1.1) * 0.04 + Math.sin(t * 2.7 + 1.3) * 0.02;
+    cu.uMouse.value.set(w.x, w.y, (8.5 + excite * 3) * breathe);
+    cu.uWell.value = (0.42 + excite * 0.2) * fx.hover * (this.#drag && !this.#touch ? 0.35 : 1.15);
+    const wk = 0.02, maxWake = 2.0;
+    let wx = this.#mvel.x * wk, wy = this.#mvel.y * wk;
+    const wl = Math.hypot(wx, wy);
+    if (wl > maxWake) { wx *= maxWake / wl; wy *= maxWake / wl; }
+    cu.uVel.value.set(wx * fx.hover, wy * fx.hover);
+    cu.uRing.value.set(fx.ringX, fx.ringY, fx.ring, fx.ringAmp);
+    this.#postMat.uniforms.uPaper.value = fx.paper;
+  }
+
+  #render() {
+    const renderer = this.#renderer;
+    renderer.setRenderTarget(this.#sceneTarget);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(this.#scene, this.#camera);
+
+    this.#quad.material = this.#cellMat;
+    renderer.setRenderTarget(this.#cellTarget);
+    renderer.render(this.#frame, this.#frameCamera);
+
+    this.#quad.material = this.#postMat;
+    renderer.setRenderTarget(null);
+    renderer.render(this.#frame, this.#frameCamera);
+  }
+}
+customElements.define("ascii-logo", AsciiLogo);
+
+/* ------------------------------------------------------------------ */
+/*  UI                                                                 */
+/* ------------------------------------------------------------------ */
+const logo = document.querySelector("ascii-logo");
+const modeBtn = document.querySelector("[data-mode]");
+const themeBtn = document.querySelector("[data-theme-toggle]");
+const replayBtn = document.querySelector("[data-replay]");
+let theme = "dark";
+let mode = 0;
+
+logo.setTheme(theme, true);
+logo.addEventListener("ready", () => logo.intro(), { once: true });
+
+const toggleMode = () => {
+  mode = mode ? 0 : 1;
+  modeBtn.setAttribute("aria-pressed", String(!!mode));
+  logo.setMode(mode);
+};
+const toggleTheme = () => {
+  theme = theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  themeBtn.textContent = theme === "dark" ? "Jasny" : "Ciemny";
+  logo.setTheme(theme);
+};
+modeBtn.addEventListener("click", toggleMode);
+themeBtn.addEventListener("click", toggleTheme);
+replayBtn.addEventListener("click", () => logo.intro());
+if (matchMedia("(pointer: coarse)").matches) {
+  document.querySelector(".hint").innerHTML = "Przeciągnij <kbd>↻</kbd> · stuknij <kbd>✦</kbd> · przytrzymaj <kbd>◎</kbd>";
+}
+
+// cursor: dot is instant, ring trails on a GSAP quickTo
+{
+  const cur = document.querySelector(".cursor");
+  const ring = cur.querySelector(".ring"), dot = cur.querySelector(".dot");
+  const rx = gsap.quickTo(ring, "x", { duration: 0.45, ease: "power3.out" });
+  const ry = gsap.quickTo(ring, "y", { duration: 0.45, ease: "power3.out" });
+  logo.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    cur.classList.add("is-on");
+    gsap.set(dot, { x: e.clientX, y: e.clientY });
+    rx(e.clientX); ry(e.clientY);
+  });
+  logo.addEventListener("pointerleave", () => cur.classList.remove("is-on"));
+  logo.addEventListener("pointerdown", () => cur.classList.add("is-down"));
+  addEventListener("pointerup", () => cur.classList.remove("is-down"));
+}
+
+addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "m") toggleMode();
+  else if (k === "t") toggleTheme();
+  else if (k === "r") logo.intro();
+});
+</script>
+</body>
+</html>
